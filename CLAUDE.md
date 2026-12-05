@@ -14,6 +14,22 @@
 - When you explain something or report on finished work, write it first in English (B2 level), then the full version in Spanish.
 - Write them as two separate blocks, with an "English" heading and a "Español" heading. Never mix both languages sentence by sentence.
 - Keep code, commands and technical terms in English in both versions.
+
+## Plans and reports
+Before implementing an issue, present the plan in this order:
+1. What I will do (one or two sentences).
+2. Why: the problem it solves.
+3. Files I will touch and what changes in each.
+4. New concepts, two sentences each.
+5. How I will verify it.
+
+After implementing, report in this order:
+1. What I did.
+2. Why this way, and which alternative I discarded.
+3. Order to read the diff: tests, then Core, then the console.
+4. What could go wrong, or what I left out on purpose.
+
+
 ## Agent skills
 
 ### Issue tracker
