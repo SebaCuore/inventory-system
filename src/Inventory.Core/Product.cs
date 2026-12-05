@@ -6,6 +6,8 @@ public class Product
     public decimal Price { get; }
     public int Stock { get; private set; }
 
+    private readonly object stockLock = new();
+
     public Product(string name, decimal price, int stock)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -31,19 +33,25 @@ public class Product
             throw new InvalidOperationException($"\"{Name}\" cannot be sold.");
         }
 
-        if (quantity > Stock)
+        lock (stockLock)
         {
-            throw new InvalidOperationException($"Insufficient stock: {Stock} units of \"{Name}\".");
-        }
+            if (quantity > Stock)
+            {
+                throw new InvalidOperationException($"Insufficient stock: {Stock} units of \"{Name}\".");
+            }
 
-        Stock -= quantity;
+            Stock -= quantity;
+        }
     }
 
     public void Restock(int quantity)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(quantity);
 
-        Stock += quantity;
+        lock (stockLock)
+        {
+            Stock += quantity;
+        }
     }
 
     public virtual decimal SalePrice(DateOnly today)

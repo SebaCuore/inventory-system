@@ -121,4 +121,31 @@ public class ProductTests
         Assert.Equal(1500m, product.SalePrice(Today));
     }
 
+    [Fact]
+    public void Sell_ParallelSales_NeverDriveStockBelowZero()
+    {
+        for (int round = 0; round < 20; round++)
+        {
+            var product = new Product("Milk", 1500m, 50);
+            int accepted = 0;
+            int rejected = 0;
+
+            Parallel.For(0, 100, new ParallelOptions { MaxDegreeOfParallelism = 16 }, _ =>
+            {
+                try
+                {
+                    product.Sell(1, Today);
+                    Interlocked.Increment(ref accepted);
+                }
+                catch (InvalidOperationException)
+                {
+                    Interlocked.Increment(ref rejected);
+                }
+            });
+
+            Assert.Equal(50, accepted);
+            Assert.Equal(50, rejected);
+            Assert.Equal(0, product.Stock);
+        }
+    }
 }
