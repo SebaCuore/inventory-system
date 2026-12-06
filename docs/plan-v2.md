@@ -37,11 +37,11 @@
 Have P2 v1 with the 6 features, the tests passing and each task with its issue and its PR, understanding and being able to explain every change the agent made, in 2 weeks (until 17/12/2026).
 
 ## v2 is done when...
-- [ ] After closing and reopening the program, the products and their stock are the same.
-- [ ] A simulation of 100 parallel sales of 1 unit on a product with stock 50 always ends with 50 accepted sales, 50 rejected and stock 0, never negative, repeated several times.
-- [ ] `dotnet test` passes with no errors.
-- [ ] Each task had its issue, its branch and its PR, reviewed by me before the merge.
-- [ ] I pass the final exam: explain the agent's changes and find bugs in persistence and concurrency code.
+- [x] After closing and reopening the program, the products and their stock are the same.
+- [x] A simulation of 100 parallel sales of 1 unit on a product with stock 50 always ends with 50 accepted sales, 50 rejected and stock 0, never negative, repeated several times.
+- [x] `dotnet test` passes with no errors.
+- [x] Each task had its issue, its branch and its PR, reviewed by me before the merge.
+- [x] I pass the final exam: explain the agent's changes and find bugs in persistence and concurrency code.
 
 ## Schedule (deadline: 17/12)
 Pace: 1 hour per day, about 7 hours per week. If time runs short, scope is cut (first the console simulation; the concurrency test stays), the date does not move.
