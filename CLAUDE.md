@@ -34,7 +34,7 @@ After implementing, report in this order:
 - Leave design decisions as open questions for me; do not decide them yourself.
 - Plans live in docs/plan-vN.md, with the same sections as the previous plan.
 - Issues: order them by priority (the minimum end-to-end path first), mark each as core or extra, and show me the list before creating anything.
-
+- When a /grill-me session ends, write the plan to docs/plan-vN.md.
 
 ## Agent skills
 
