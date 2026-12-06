@@ -29,6 +29,12 @@ After implementing, report in this order:
 3. Order to read the diff: tests, then Core, then the console.
 4. What could go wrong, or what I left out on purpose.
 
+## Planning
+- Before planning new work, explain the current state of the repo: what is done, and what the new work reuses or changes.
+- Leave design decisions as open questions for me; do not decide them yourself.
+- Plans live in docs/plan-vN.md, with the same sections as the previous plan.
+- Issues: order them by priority (the minimum end-to-end path first), mark each as core or extra, and show me the list before creating anything.
+
 
 ## Agent skills
 
