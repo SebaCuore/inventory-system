@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Inventory.Core;
 using Microsoft.AspNetCore.Hosting;
@@ -91,6 +92,89 @@ public sealed class ProductsApiTests : IDisposable
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
         JsonElement problem = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("There is no product named \"Rice\".", problem.GetProperty("detail").GetString());
+    }
+
+    [Theory]
+    [InlineData("""{"name":"Rice","price":10,"stock":5}""",
+        """{"name":"Rice","priceToday":10,"stock":5,"expirationDate":null,"status":""}""")]
+    [InlineData("""{"name":"Milk","price":10,"stock":2,"expirationDate":"2026-12-10"}""",
+        """{"name":"Milk","priceToday":7.0,"stock":2,"expirationDate":"2026-12-10","status":"Discounted"}""")]
+    public async Task PostProduct_AddsTheProduct_AndReturns201(string request, string expected)
+    {
+        HttpClient client = await ClientWithAsync();
+
+        HttpResponseMessage response = await PostAsync(client, request);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal(expected, await response.Content.ReadAsStringAsync());
+        Assert.Equal(expected, await client.GetStringAsync(response.Headers.Location));
+        Assert.Equal($"[{expected}]", await client.GetStringAsync("/products"));
+    }
+
+    [Theory]
+    [InlineData("""{"name":" ","price":10,"stock":5}""")]
+    [InlineData("""{"name":null,"price":10,"stock":5}""")]
+    [InlineData("""{"name":"Rice","price":0,"stock":5}""")]
+    [InlineData("""{"name":"Rice","price":10,"stock":-1}""")]
+    [InlineData("""{"price":10,"stock":5}""")]
+    [InlineData("""{"name":"Rice","stock":5}""")]
+    [InlineData("""{"name":"Rice","price":10}""")]
+    [InlineData("""{"name":"Rice","price":10,"stock":5,"expirationDate":"soon"}""")]
+    [InlineData("not json")]
+    [InlineData("null")]
+    // These names cannot be written in /products/{name}, so they could never be viewed or removed.
+    [InlineData("""{"name":"a/b","price":10,"stock":5}""")]
+    [InlineData("""{"name":".","price":10,"stock":5}""")]
+    [InlineData("""{"name":" .. ","price":10,"stock":5}""")]
+    public async Task PostProduct_InvalidInput_Returns400WithProblemDetails(string request)
+    {
+        HttpClient client = await ClientWithAsync();
+
+        HttpResponseMessage response = await PostAsync(client, request);
+
+        await AssertProblemAsync(HttpStatusCode.BadRequest, response);
+        Assert.Equal("[]", await client.GetStringAsync("/products"));
+    }
+
+    [Fact]
+    public async Task PostProduct_ExistingName_Returns409WithProblemDetails()
+    {
+        HttpClient client = await ClientWithAsync(new Product("Rice", 10m, 5));
+
+        HttpResponseMessage response = await PostAsync(client, """{"name":"rice","price":20,"stock":1}""");
+
+        await AssertProblemAsync(HttpStatusCode.Conflict, response);
+    }
+
+    [Fact]
+    public async Task DeleteProduct_RemovesTheProduct_AndReturns204()
+    {
+        HttpClient client = await ClientWithAsync(new Product("Rice", 10m, 5));
+
+        HttpResponseMessage response = await client.DeleteAsync("/products/rice");
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Equal("[]", await client.GetStringAsync("/products"));
+    }
+
+    [Fact]
+    public async Task DeleteProduct_UnknownName_Returns404WithProblemDetails()
+    {
+        HttpClient client = await ClientWithAsync();
+
+        await AssertProblemAsync(HttpStatusCode.NotFound, await client.DeleteAsync("/products/Rice"));
+    }
+
+    private static Task<HttpResponseMessage> PostAsync(HttpClient client, string json) =>
+        client.PostAsync("/products", new StringContent(json, Encoding.UTF8, "application/json"));
+
+    private static async Task AssertProblemAsync(HttpStatusCode expected, HttpResponseMessage response)
+    {
+        Assert.Equal(expected, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        JsonElement problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal((int)expected, problem.GetProperty("status").GetInt32());
+        Assert.False(problem.TryGetProperty("exception", out _), "The response leaks the stack trace.");
     }
 
     [Theory]
