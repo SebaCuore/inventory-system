@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Inventory.Api/Inventory.Api.csproj" />
     <Project Path="src/Inventory.ConsoleApp/Inventory.ConsoleApp.csproj" />
     <Project Path="src/Inventory.Core/Inventory.Core.csproj" />
   </Folder>
