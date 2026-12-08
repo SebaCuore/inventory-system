@@ -1,5 +1,6 @@
 using Inventory.Core;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Mvc;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -95,12 +96,13 @@ app.MapDelete("/products/{name}", async Task<Results<NoContent, ProblemHttpResul
         await repository.RemoveAsync(name) ? TypedResults.NoContent() : (Results<NoContent, ProblemHttpResult>)ProductNotFound(name)))
 .ProducesProblem(StatusCodes.Status404NotFound);
 
-app.MapPost("/products/{name}/sales", async Task<Results<Ok<SaleResponse>, ProblemHttpResult>> (
-    string name, QuantityRequest request, InventoryGate gate, TimeProvider clock) =>
+app.MapPost("/products/{name}/sales", async Task<Results<Ok<SaleResponse>, ProblemHttpResult, ContentHttpResult>> (
+    string name, QuantityRequest request, [FromHeader(Name = "Idempotency-Key")] string? key,
+    HttpContext context, InventoryGate gate, TimeProvider clock) =>
 {
     DateOnly today = Today(clock);
 
-    return await gate.RunAsync(async Task<Results<Ok<SaleResponse>, ProblemHttpResult>> (repository) =>
+    return await gate.RunOnceAsync<Ok<SaleResponse>>(key, new("sale", name, request.Quantity), context, async repository =>
     {
         Product? product = await repository.FindByNameAsync(name);
 
@@ -130,14 +132,16 @@ app.MapPost("/products/{name}/sales", async Task<Results<Ok<SaleResponse>, Probl
 })
 .ProducesProblem(StatusCodes.Status400BadRequest)
 .ProducesProblem(StatusCodes.Status404NotFound)
-.ProducesProblem(StatusCodes.Status409Conflict);
+.ProducesProblem(StatusCodes.Status409Conflict)
+.ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
-app.MapPost("/products/{name}/restocks", async Task<Results<Ok<ProductResponse>, ProblemHttpResult>> (
-    string name, QuantityRequest request, InventoryGate gate, TimeProvider clock) =>
+app.MapPost("/products/{name}/restocks", async Task<Results<Ok<ProductResponse>, ProblemHttpResult, ContentHttpResult>> (
+    string name, QuantityRequest request, [FromHeader(Name = "Idempotency-Key")] string? key,
+    HttpContext context, InventoryGate gate, TimeProvider clock) =>
 {
     DateOnly today = Today(clock);
 
-    return await gate.RunAsync(async Task<Results<Ok<ProductResponse>, ProblemHttpResult>> (repository) =>
+    return await gate.RunOnceAsync<Ok<ProductResponse>>(key, new("restock", name, request.Quantity), context, async repository =>
     {
         Product? product = await repository.FindByNameAsync(name);
 
@@ -161,7 +165,8 @@ app.MapPost("/products/{name}/restocks", async Task<Results<Ok<ProductResponse>,
     });
 })
 .ProducesProblem(StatusCodes.Status400BadRequest)
-.ProducesProblem(StatusCodes.Status404NotFound);
+.ProducesProblem(StatusCodes.Status404NotFound)
+.ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
 app.Run();
 

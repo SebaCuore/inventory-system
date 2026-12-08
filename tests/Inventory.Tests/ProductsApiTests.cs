@@ -252,6 +252,106 @@ public sealed class ProductsApiTests : IDisposable
 
         Assert.True(paths.GetProperty("/products/{name}/sales").TryGetProperty("post", out _));
         Assert.True(paths.GetProperty("/products/{name}/restocks").TryGetProperty("post", out _));
+
+        foreach (string url in new[] { "/products/{name}/sales", "/products/{name}/restocks" })
+        {
+            JsonElement post = paths.GetProperty(url).GetProperty("post");
+            Assert.Contains(post.GetProperty("parameters").EnumerateArray(), p => p.GetProperty("name").GetString() == "Idempotency-Key");
+            Assert.True(post.GetProperty("responses").GetProperty("200").TryGetProperty("content", out _));
+        }
+    }
+
+    [Fact]
+    public async Task PostSale_SameKeyTwice_SellsOnce_AndRepeatsTheResponse()
+    {
+        HttpClient client = await ClientWithAsync(new Product("Rice", 10m, 5));
+
+        HttpResponseMessage first = await PostWithKeyAsync(client, "/products/Rice/sales", 2, "key-1");
+        HttpResponseMessage second = await PostWithKeyAsync(client, "/products/rice/sales", 2, "key-1");
+
+        await AssertSameResponseAsync(first, second);
+        Assert.Equal("""{"quantity":2,"unitPrice":10,"total":20,"stock":3}""", await second.Content.ReadAsStringAsync());
+        Assert.Equal(3, (await new JsonProductRepository(path).FindByNameAsync("Rice"))!.Stock);
+    }
+
+    [Fact]
+    public async Task PostSale_SameKeyAfterAnError_RepeatsTheError()
+    {
+        HttpClient client = await ClientWithAsync(new Product("Rice", 10m, 5));
+
+        HttpResponseMessage first = await PostWithKeyAsync(client, "/products/rice/sales", 6, "key-1");
+        await PostJsonAsync(client, "/products/rice/restocks", """{"quantity":5}""");
+        HttpResponseMessage second = await PostWithKeyAsync(client, "/products/rice/sales", 6, "key-1");
+
+        Assert.Equal(HttpStatusCode.Conflict, first.StatusCode);
+        await AssertSameResponseAsync(first, second);
+        Assert.Equal(10, (await new JsonProductRepository(path).FindByNameAsync("Rice"))!.Stock);
+    }
+
+    [Fact]
+    public async Task PostRestock_SameKeyTwice_RestocksOnce_AndRepeatsTheResponse()
+    {
+        HttpClient client = await ClientWithAsync(new Product("Rice", 10m, 5));
+
+        HttpResponseMessage first = await PostWithKeyAsync(client, "/products/rice/restocks", 3, "key-1");
+        HttpResponseMessage second = await PostWithKeyAsync(client, "/products/rice/restocks", 3, "key-1");
+
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        await AssertSameResponseAsync(first, second);
+        Assert.Equal(8, (await new JsonProductRepository(path).FindByNameAsync("Rice"))!.Stock);
+    }
+
+    [Theory]
+    [InlineData("/products/beans/sales", 1)]
+    [InlineData("/products/rice/sales", 2)]
+    [InlineData("/products/rice/restocks", 1)]
+    public async Task PostWithAUsedKey_DifferentRequest_Returns422_AndKeepsTheStock(string url, int quantity)
+    {
+        HttpClient client = await ClientWithAsync(new Product("Rice", 10m, 5), new Product("Beans", 10m, 5));
+        await PostWithKeyAsync(client, "/products/rice/sales", 1, "key-1");
+
+        await AssertProblemAsync(HttpStatusCode.UnprocessableEntity, await PostWithKeyAsync(client, url, quantity, "key-1"));
+
+        var repository = new JsonProductRepository(path);
+        Assert.Equal(4, (await repository.FindByNameAsync("Rice"))!.Stock);
+        Assert.Equal(5, (await repository.FindByNameAsync("Beans"))!.Stock);
+    }
+
+    [Fact]
+    public async Task PostSale_SameKeyInParallel_SellsOnce()
+    {
+        HttpClient client = await ClientWithAsync(new Product("Rice", 10m, 50));
+
+        HttpResponseMessage[] responses = await Task.WhenAll(Enumerable.Range(0, 50).Select(_ =>
+            PostWithKeyAsync(client, "/products/rice/sales", 1, "key-1")));
+
+        Assert.All(responses, response => Assert.Equal(HttpStatusCode.OK, response.StatusCode));
+        Assert.Equal(49, (await new JsonProductRepository(path).FindByNameAsync("Rice"))!.Stock);
+    }
+
+    [Fact]
+    public async Task PostSale_EmptyKey_SellsEveryTime()
+    {
+        HttpClient client = await ClientWithAsync(new Product("Rice", 10m, 5));
+
+        await PostWithKeyAsync(client, "/products/rice/sales", 1, "");
+        await PostWithKeyAsync(client, "/products/rice/sales", 1, "");
+
+        Assert.Equal(3, (await new JsonProductRepository(path).FindByNameAsync("Rice"))!.Stock);
+    }
+
+    private static Task<HttpResponseMessage> PostWithKeyAsync(HttpClient client, string url, int quantity, string key)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(new { quantity }) };
+        request.Headers.TryAddWithoutValidation("Idempotency-Key", key);
+        return client.SendAsync(request);
+    }
+
+    private static async Task AssertSameResponseAsync(HttpResponseMessage first, HttpResponseMessage second)
+    {
+        Assert.Equal(first.StatusCode, second.StatusCode);
+        Assert.Equal(first.Content.Headers.ContentType, second.Content.Headers.ContentType);
+        Assert.Equal(await first.Content.ReadAsStringAsync(), await second.Content.ReadAsStringAsync());
     }
 
     private static Task<HttpResponseMessage> PostJsonAsync(HttpClient client, string url, string json) =>
