@@ -8,7 +8,13 @@ class Program
 {
     private const string ServerUrl = "http://localhost:5080";
 
-    private static readonly HttpClient http = new() { BaseAddress = new Uri(ServerUrl) };
+    private const int TimeoutSeconds = 10;
+
+    private static readonly HttpClient http = new()
+    {
+        BaseAddress = new Uri(ServerUrl),
+        Timeout = TimeSpan.FromSeconds(TimeoutSeconds)
+    };
 
     static async Task Main()
     {
@@ -46,6 +52,11 @@ class Program
             catch (HttpRequestException)
             {
                 Console.WriteLine($"Cannot reach the API at {ServerUrl}. Is it running?");
+            }
+            // HttpClient.Timeout throws TaskCanceledException. The server may still finish the request.
+            catch (TaskCanceledException)
+            {
+                Console.WriteLine($"The API did not answer in {TimeoutSeconds} seconds. The operation may or may not have happened: check with \"3. View all products\" before you try again.");
             }
         }
     }
