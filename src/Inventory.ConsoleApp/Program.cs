@@ -113,9 +113,9 @@ class Program
     {
         int quantity = ConsoleInput.ReadInteger("Quantity sold: ", 1);
 
-        using HttpResponseMessage response = await http.PostAsJsonAsync($"/products/{Uri.EscapeDataString(name)}/sales", new QuantityRequest(quantity));
+        using HttpResponseMessage? response = await PostWithRetry($"/products/{Uri.EscapeDataString(name)}/sales", quantity);
 
-        if (await IsSuccess(response))
+        if (response != null && await IsSuccess(response))
         {
             SaleResponse sale = (await response.Content.ReadFromJsonAsync<SaleResponse>())!;
             Console.WriteLine($"Sale registered: {sale.Quantity} x ${sale.UnitPrice:N2} = ${sale.Total:N2}. Current stock: {sale.Stock}");
@@ -126,13 +126,42 @@ class Program
     {
         int quantity = ConsoleInput.ReadInteger("Quantity restocked: ", 1);
 
-        using HttpResponseMessage response = await http.PostAsJsonAsync($"/products/{Uri.EscapeDataString(name)}/restocks", new QuantityRequest(quantity));
+        using HttpResponseMessage? response = await PostWithRetry($"/products/{Uri.EscapeDataString(name)}/restocks", quantity);
 
-        if (await IsSuccess(response))
+        if (response != null && await IsSuccess(response))
         {
             ProductResponse product = (await response.Content.ReadFromJsonAsync<ProductResponse>())!;
             Console.WriteLine($"Restock registered. Current stock: {product.Stock}");
         }
+    }
+
+    // Both attempts carry the same key: if the first one reached the server, the retry gets that answer instead of selling twice.
+    // Returns null when neither attempt got an answer.
+    static async Task<HttpResponseMessage?> PostWithRetry(string url, int quantity)
+    {
+        string key = Guid.NewGuid().ToString();
+
+        for (int attempt = 1; attempt <= 2; attempt++)
+        {
+            // A request message can be sent only once, so each attempt builds its own.
+            using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(new QuantityRequest(quantity)) };
+            request.Headers.Add("Idempotency-Key", key);
+
+            try
+            {
+                return await http.SendAsync(request);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                if (attempt == 1)
+                {
+                    Console.WriteLine("No answer. Retrying...");
+                }
+            }
+        }
+
+        Console.WriteLine("The API did not answer after 2 attempts. The operation may or may not have happened: check with \"3. View all products\" before you try again.");
+        return null;
     }
 
     static async Task ShowProducts()
