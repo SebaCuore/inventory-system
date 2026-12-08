@@ -6,6 +6,7 @@ var builder = WebApplication.CreateBuilder(args);
 // Read inside the factory so the tests' ProductsPath setting is already applied.
 builder.Services.AddSingleton<IProductRepository>(services =>
     new JsonProductRepository(services.GetRequiredService<IConfiguration>()["ProductsPath"] ?? "products.json"));
+builder.Services.AddSingleton<InventoryGate>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddOpenApi();
 builder.Services.AddProblemDetails();
@@ -25,25 +26,31 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "Inventory API"));
 }
 
-app.MapGet("/products", async (IProductRepository repository, TimeProvider clock) =>
+app.MapGet("/products", async (InventoryGate gate, TimeProvider clock) =>
 {
     DateOnly today = Today(clock);
-    return (await repository.GetAllAsync()).Select(product => ToResponse(product, today));
+    return await gate.RunAsync(async repository =>
+        (await repository.GetAllAsync()).Select(product => ToResponse(product, today)).ToList());
 });
 
 app.MapGet("/products/{name}", async Task<Results<Ok<ProductResponse>, ProblemHttpResult>> (
-    string name, IProductRepository repository, TimeProvider clock) =>
+    string name, InventoryGate gate, TimeProvider clock) =>
 {
-    Product? product = await repository.FindByNameAsync(name);
+    DateOnly today = Today(clock);
 
-    return product == null
-        ? ProductNotFound(name)
-        : TypedResults.Ok(ToResponse(product, Today(clock)));
+    return await gate.RunAsync(async repository =>
+    {
+        Product? product = await repository.FindByNameAsync(name);
+
+        return product == null
+            ? ProductNotFound(name)
+            : (Results<Ok<ProductResponse>, ProblemHttpResult>)TypedResults.Ok(ToResponse(product, today));
+    });
 })
 .ProducesProblem(StatusCodes.Status404NotFound);
 
 app.MapPost("/products", async Task<Results<Created<ProductResponse>, ProblemHttpResult>> (
-    NewProductRequest request, IProductRepository repository, TimeProvider clock) =>
+    NewProductRequest request, InventoryGate gate, TimeProvider clock) =>
 {
     Product product;
 
@@ -64,81 +71,94 @@ app.MapPost("/products", async Task<Results<Created<ProductResponse>, ProblemHtt
         return TypedResults.Problem("The name cannot contain \"/\" or be \".\" or \"..\".", statusCode: StatusCodes.Status400BadRequest);
     }
 
-    try
+    return await gate.RunAsync(async repository =>
     {
-        await repository.AddAsync(product);
-    }
-    catch (InvalidOperationException ex)
-    {
-        return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
-    }
+        try
+        {
+            await repository.AddAsync(product);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+        }
 
-    return TypedResults.Created($"/products/{Uri.EscapeDataString(product.Name)}", ToResponse(product, Today(clock)));
+        return (Results<Created<ProductResponse>, ProblemHttpResult>)
+            TypedResults.Created($"/products/{Uri.EscapeDataString(product.Name)}", ToResponse(product, Today(clock)));
+    });
 })
 .ProducesProblem(StatusCodes.Status400BadRequest)
 .ProducesProblem(StatusCodes.Status409Conflict);
 
 app.MapDelete("/products/{name}", async Task<Results<NoContent, ProblemHttpResult>> (
-    string name, IProductRepository repository) =>
-    await repository.RemoveAsync(name) ? TypedResults.NoContent() : ProductNotFound(name))
+    string name, InventoryGate gate) =>
+    await gate.RunAsync(async repository =>
+        await repository.RemoveAsync(name) ? TypedResults.NoContent() : (Results<NoContent, ProblemHttpResult>)ProductNotFound(name)))
 .ProducesProblem(StatusCodes.Status404NotFound);
 
 app.MapPost("/products/{name}/sales", async Task<Results<Ok<SaleResponse>, ProblemHttpResult>> (
-    string name, QuantityRequest request, IProductRepository repository, TimeProvider clock) =>
+    string name, QuantityRequest request, InventoryGate gate, TimeProvider clock) =>
 {
-    Product? product = await repository.FindByNameAsync(name);
-
-    if (product == null)
-    {
-        return ProductNotFound(name);
-    }
-
     DateOnly today = Today(clock);
 
-    try
+    return await gate.RunAsync(async Task<Results<Ok<SaleResponse>, ProblemHttpResult>> (repository) =>
     {
-        product.Sell(request.Quantity, today);
-    }
-    catch (ArgumentException ex)
-    {
-        return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
-    }
-    catch (InvalidOperationException ex)
-    {
-        return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
-    }
+        Product? product = await repository.FindByNameAsync(name);
 
-    await repository.UpdateAsync(product);
-    decimal unitPrice = product.SalePrice(today);
+        if (product == null)
+        {
+            return ProductNotFound(name);
+        }
 
-    return TypedResults.Ok(new SaleResponse(request.Quantity, unitPrice, unitPrice * request.Quantity, product.Stock));
+        try
+        {
+            product.Sell(request.Quantity, today);
+        }
+        catch (ArgumentException ex)
+        {
+            return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+        }
+
+        await repository.UpdateAsync(product);
+        decimal unitPrice = product.SalePrice(today);
+
+        return TypedResults.Ok(new SaleResponse(request.Quantity, unitPrice, unitPrice * request.Quantity, product.Stock));
+    });
 })
 .ProducesProblem(StatusCodes.Status400BadRequest)
 .ProducesProblem(StatusCodes.Status404NotFound)
 .ProducesProblem(StatusCodes.Status409Conflict);
 
 app.MapPost("/products/{name}/restocks", async Task<Results<Ok<ProductResponse>, ProblemHttpResult>> (
-    string name, QuantityRequest request, IProductRepository repository, TimeProvider clock) =>
+    string name, QuantityRequest request, InventoryGate gate, TimeProvider clock) =>
 {
-    Product? product = await repository.FindByNameAsync(name);
+    DateOnly today = Today(clock);
 
-    if (product == null)
+    return await gate.RunAsync(async Task<Results<Ok<ProductResponse>, ProblemHttpResult>> (repository) =>
     {
-        return ProductNotFound(name);
-    }
+        Product? product = await repository.FindByNameAsync(name);
 
-    try
-    {
-        product.Restock(request.Quantity);
-    }
-    catch (ArgumentException ex)
-    {
-        return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
-    }
+        if (product == null)
+        {
+            return ProductNotFound(name);
+        }
 
-    await repository.UpdateAsync(product);
+        try
+        {
+            product.Restock(request.Quantity);
+        }
+        catch (ArgumentException ex)
+        {
+            return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+        }
 
-    return TypedResults.Ok(ToResponse(product, Today(clock)));
+        await repository.UpdateAsync(product);
+
+        return TypedResults.Ok(ToResponse(product, today));
+    });
 })
 .ProducesProblem(StatusCodes.Status400BadRequest)
 .ProducesProblem(StatusCodes.Status404NotFound);
