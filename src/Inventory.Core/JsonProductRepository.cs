@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Inventory.Core;
 
-// shortcut: not thread-safe (see issue #28). UpdateAsync cannot roll back a failed save,
+// shortcut: not thread-safe (see issue #28); the API serializes every call with InventoryGate. UpdateAsync cannot roll back a failed save,
 // because Product.Sell/Restock have already changed the object.
 public class JsonProductRepository : IProductRepository
 {

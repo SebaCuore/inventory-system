@@ -37,6 +37,7 @@ public sealed class ProductsApiTests : IDisposable
     {
         factory.Dispose();
         File.Delete(path);
+        File.Delete(path + ".tmp");
     }
 
     private async Task<HttpClient> ClientWithAsync(params Product[] products)
@@ -193,6 +194,27 @@ public sealed class ProductsApiTests : IDisposable
 
         await AssertProblemAsync(expected, await PostJsonAsync(client, $"/products/{name}/sales", request));
         Assert.All(await new JsonProductRepository(path).GetAllAsync(), product => Assert.Equal(5, product.Stock));
+    }
+
+    [Fact]
+    public async Task PostSale_100ParallelSalesOfOneUnitOnStock50_Accepts50AndRejects50()
+    {
+        for (int round = 0; round < 8; round++)
+        {
+            // Seed through the API: the server keeps its own in-memory copy after the first request.
+            HttpClient client = await ClientWithAsync();
+            Assert.Equal(HttpStatusCode.Created, (await PostAsync(client, $$"""{"name":"Rice{{round}}","price":10,"stock":50}""")).StatusCode);
+
+            HttpResponseMessage[] responses = await Task.WhenAll(Enumerable.Range(0, 100).Select(_ =>
+                PostJsonAsync(client, $"/products/rice{round}/sales", """{"quantity":1}""")));
+
+            Assert.Equal(50, responses.Count(r => r.StatusCode == HttpStatusCode.OK));
+            Assert.Equal(50, responses.Count(r => r.StatusCode == HttpStatusCode.Conflict));
+            // The file must be valid JSON and match the final stock.
+            using JsonDocument file = JsonDocument.Parse(await File.ReadAllTextAsync(path));
+            Assert.Equal(0, file.RootElement.EnumerateArray().Single(p => p.GetProperty("Name").GetString() == $"Rice{round}").GetProperty("Stock").GetInt32());
+            Assert.False(File.Exists(path + ".tmp"));
+        }
     }
 
     [Fact]
