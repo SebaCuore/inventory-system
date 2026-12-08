@@ -165,8 +165,78 @@ public sealed class ProductsApiTests : IDisposable
         await AssertProblemAsync(HttpStatusCode.NotFound, await client.DeleteAsync("/products/Rice"));
     }
 
+    [Fact]
+    public async Task PostSale_LowersTheStockAndSavesIt_AndReturnsTheSaleResult()
+    {
+        HttpClient client = await ClientWithAsync(new PerishableProduct("Milk", 10m, 5, new DateOnly(2026, 12, 10)));
+
+        HttpResponseMessage response = await PostJsonAsync(client, "/products/milk/sales", """{"quantity":2}""");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("""{"quantity":2,"unitPrice":7.0,"total":14.0,"stock":3}""", await response.Content.ReadAsStringAsync());
+        Assert.Equal(3, (await new JsonProductRepository(path).FindByNameAsync("Milk"))!.Stock);
+    }
+
+    [Theory]
+    [InlineData("Rice", """{"quantity":6}""", HttpStatusCode.Conflict)]
+    [InlineData("Yogurt", """{"quantity":1}""", HttpStatusCode.Conflict)]
+    [InlineData("Beans", """{"quantity":1}""", HttpStatusCode.NotFound)]
+    [InlineData("Beans", """{"quantity":0}""", HttpStatusCode.NotFound)]
+    [InlineData("Rice", """{"quantity":0}""", HttpStatusCode.BadRequest)]
+    [InlineData("Rice", """{"quantity":-1}""", HttpStatusCode.BadRequest)]
+    [InlineData("Rice", "{}", HttpStatusCode.BadRequest)]
+    public async Task PostSale_Rejected_ReturnsProblemDetails_AndKeepsTheStock(string name, string request, HttpStatusCode expected)
+    {
+        HttpClient client = await ClientWithAsync(
+            new Product("Rice", 10m, 5),
+            new PerishableProduct("Yogurt", 10m, 5, new DateOnly(2026, 12, 9)));
+
+        await AssertProblemAsync(expected, await PostJsonAsync(client, $"/products/{name}/sales", request));
+        Assert.All(await new JsonProductRepository(path).GetAllAsync(), product => Assert.Equal(5, product.Stock));
+    }
+
+    [Fact]
+    public async Task PostRestock_RaisesTheStockAndSavesIt_AndReturnsTheProduct()
+    {
+        HttpClient client = await ClientWithAsync(new Product("Rice", 10m, 5));
+
+        HttpResponseMessage response = await PostJsonAsync(client, "/products/rice/restocks", """{"quantity":3}""");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("""{"name":"Rice","priceToday":10,"stock":8,"expirationDate":null,"status":""}""", await response.Content.ReadAsStringAsync());
+        Assert.Equal(8, (await new JsonProductRepository(path).FindByNameAsync("Rice"))!.Stock);
+    }
+
+    [Theory]
+    [InlineData("Beans", """{"quantity":1}""", HttpStatusCode.NotFound)]
+    [InlineData("Rice", """{"quantity":0}""", HttpStatusCode.BadRequest)]
+    [InlineData("Rice", """{"quantity":-1}""", HttpStatusCode.BadRequest)]
+    [InlineData("Rice", """{"quantity":2147483647}""", HttpStatusCode.BadRequest)]
+    [InlineData("Rice", "{}", HttpStatusCode.BadRequest)]
+    public async Task PostRestock_Rejected_ReturnsProblemDetails_AndKeepsTheStock(string name, string request, HttpStatusCode expected)
+    {
+        HttpClient client = await ClientWithAsync(new Product("Rice", 10m, 5));
+
+        await AssertProblemAsync(expected, await PostJsonAsync(client, $"/products/{name}/restocks", request));
+        Assert.Equal(5, (await new JsonProductRepository(path).FindByNameAsync("Rice"))!.Stock);
+    }
+
+    [Fact]
+    public async Task OpenApiDocument_ListsSalesAndRestocks()
+    {
+        HttpClient client = factory.WithWebHostBuilder(builder => builder.UseEnvironment("Development")).CreateClient();
+
+        JsonElement paths = (await client.GetFromJsonAsync<JsonElement>("/openapi/v1.json")).GetProperty("paths");
+
+        Assert.True(paths.GetProperty("/products/{name}/sales").TryGetProperty("post", out _));
+        Assert.True(paths.GetProperty("/products/{name}/restocks").TryGetProperty("post", out _));
+    }
+
+    private static Task<HttpResponseMessage> PostJsonAsync(HttpClient client, string url, string json) =>
+        client.PostAsync(url, new StringContent(json, Encoding.UTF8, "application/json"));
+
     private static Task<HttpResponseMessage> PostAsync(HttpClient client, string json) =>
-        client.PostAsync("/products", new StringContent(json, Encoding.UTF8, "application/json"));
+        PostJsonAsync(client, "/products", json);
 
     private static async Task AssertProblemAsync(HttpStatusCode expected, HttpResponseMessage response)
     {

@@ -50,6 +50,8 @@ public class Product
 
         lock (stockLock)
         {
+            // An overflow would save a negative stock, and the data file would no longer load.
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(quantity, int.MaxValue - Stock);
             Stock += quantity;
         }
     }
