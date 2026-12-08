@@ -1,14 +1,14 @@
 using System.Globalization;
+using System.Net.Http.Json;
 using System.Text;
-using Inventory.Core;
 
 namespace Inventory.ConsoleApp;
 
 class Program
 {
-    private static readonly IProductRepository repository = new JsonProductRepository("products.json");
+    private const string ServerUrl = "http://localhost:5080";
 
-    private static DateOnly Today => DateOnly.FromDateTime(DateTime.Today);
+    private static readonly HttpClient http = new() { BaseAddress = new Uri(ServerUrl) };
 
     static async Task Main()
     {
@@ -43,9 +43,9 @@ class Program
                         break;
                 }
             }
-            catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException)
+            catch (HttpRequestException)
             {
-                Console.WriteLine($"Storage error: {error.Message}");
+                Console.WriteLine($"Cannot reach the API at {ServerUrl}. Is it running?");
             }
         }
     }
@@ -65,42 +65,32 @@ class Program
     static async Task AddProduct()
     {
         string name = ConsoleInput.ReadText("Name: ");
-
-        if (await repository.FindByNameAsync(name) != null)
-        {
-            Console.WriteLine($"A product named \"{name}\" already exists.");
-            return;
-        }
-
         decimal price = ConsoleInput.ReadDecimal("Price: ");
         int stock = ConsoleInput.ReadInteger("Initial stock: ", 0);
+        DateOnly? expiration = ConsoleInput.ReadYesNo("Is it perishable?")
+            ? ConsoleInput.ReadDate("Expiration date (dd/mm/yyyy): ")
+            : null;
 
-        Product product = ConsoleInput.ReadYesNo("Is it perishable?")
-            ? new PerishableProduct(name, price, stock, ConsoleInput.ReadDate("Expiration date (dd/mm/yyyy): "))
-            : new Product(name, price, stock);
+        using HttpResponseMessage response = await http.PostAsJsonAsync("/products", new NewProductRequest(name, price, stock, expiration));
 
-        await repository.AddAsync(product);
-        Console.WriteLine($"Product \"{product.Name}\" added.");
+        if (await IsSuccess(response))
+        {
+            Console.WriteLine($"Product \"{name}\" added.");
+        }
     }
 
     static async Task UpdateStock()
     {
-        Product? product = await PromptForExistingProduct();
-        if (product == null)
-        {
-            return;
-        }
-
-        Console.WriteLine($"Current stock of {product.Name}: {product.Stock}");
+        string name = ConsoleInput.ReadText("Name of the product: ");
         Console.Write("1. Sale  2. Restock: ");
 
         switch (ConsoleInput.ReadLine())
         {
             case "1":
-                await RegisterSale(product);
+                await RegisterSale(name);
                 break;
             case "2":
-                await RegisterRestock(product);
+                await RegisterRestock(name);
                 break;
             default:
                 Console.WriteLine("Invalid type. Choose 1 or 2.");
@@ -108,38 +98,35 @@ class Program
         }
     }
 
-    static async Task RegisterSale(Product product)
+    static async Task RegisterSale(string name)
     {
         int quantity = ConsoleInput.ReadInteger("Quantity sold: ", 1);
-        DateOnly today = Today;
 
-        try
-        {
-            product.Sell(quantity, today);
-        }
-        catch (InvalidOperationException error)
-        {
-            Console.WriteLine(error.Message);
-            return;
-        }
+        using HttpResponseMessage response = await http.PostAsJsonAsync($"/products/{Uri.EscapeDataString(name)}/sales", new QuantityRequest(quantity));
 
-        await repository.UpdateAsync(product);
-        decimal unitPrice = product.SalePrice(today);
-        Console.WriteLine($"Sale registered: {quantity} x ${unitPrice:N2} = ${unitPrice * quantity:N2}. Current stock: {product.Stock}");
+        if (await IsSuccess(response))
+        {
+            SaleResponse sale = (await response.Content.ReadFromJsonAsync<SaleResponse>())!;
+            Console.WriteLine($"Sale registered: {sale.Quantity} x ${sale.UnitPrice:N2} = ${sale.Total:N2}. Current stock: {sale.Stock}");
+        }
     }
 
-    static async Task RegisterRestock(Product product)
+    static async Task RegisterRestock(string name)
     {
         int quantity = ConsoleInput.ReadInteger("Quantity restocked: ", 1);
 
-        product.Restock(quantity);
-        await repository.UpdateAsync(product);
-        Console.WriteLine($"Restock registered. Current stock: {product.Stock}");
+        using HttpResponseMessage response = await http.PostAsJsonAsync($"/products/{Uri.EscapeDataString(name)}/restocks", new QuantityRequest(quantity));
+
+        if (await IsSuccess(response))
+        {
+            ProductResponse product = (await response.Content.ReadFromJsonAsync<ProductResponse>())!;
+            Console.WriteLine($"Restock registered. Current stock: {product.Stock}");
+        }
     }
 
     static async Task ShowProducts()
     {
-        IReadOnlyList<Product> products = await repository.GetAllAsync();
+        List<ProductResponse> products = (await http.GetFromJsonAsync<List<ProductResponse>>("/products"))!;
 
         if (products.Count == 0)
         {
@@ -147,60 +134,57 @@ class Program
             return;
         }
 
-        DateOnly today = Today;
         Console.WriteLine();
         Console.WriteLine($"{"No.",-3} {"Name",-20} {"Price today",12} {"Stock",6} {"Expires",-10} Status");
 
         for (int i = 0; i < products.Count; i++)
         {
-            Product product = products[i];
-            string expires = product is PerishableProduct perishable
-                ? perishable.ExpirationDate.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)
-                : "-";
+            ProductResponse product = products[i];
+            string expires = product.ExpirationDate?.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) ?? "-";
 
-            Console.WriteLine($"{i + 1,-3} {product.Name,-20} {product.SalePrice(today),12:N2} {product.Stock,6} {expires,-10} {GetStatus(product, today)}");
+            Console.WriteLine($"{i + 1,-3} {product.Name,-20} {product.PriceToday,12:N2} {product.Stock,6} {expires,-10} {product.Status}");
         }
-    }
-
-    static string GetStatus(Product product, DateOnly today)
-    {
-        if (!product.CanBeSold(today))
-        {
-            return "EXPIRED";
-        }
-
-        if (product.SalePrice(today) < product.Price)
-        {
-            return "Discounted";
-        }
-
-        return "";
     }
 
     static async Task RemoveProduct()
     {
         string name = ConsoleInput.ReadText("Name of the product to remove: ");
 
-        if (await repository.RemoveAsync(name))
+        using HttpResponseMessage response = await http.DeleteAsync($"/products/{Uri.EscapeDataString(name)}");
+
+        if (await IsSuccess(response))
         {
             Console.WriteLine($"Product \"{name}\" removed.");
         }
-        else
-        {
-            Console.WriteLine($"There is no product named \"{name}\".");
-        }
     }
 
-    static async Task<Product?> PromptForExistingProduct()
+    // Prints the API's ProblemDetails detail when the request failed.
+    static async Task<bool> IsSuccess(HttpResponseMessage response)
     {
-        string name = ConsoleInput.ReadText("Name of the product: ");
-        Product? product = await repository.FindByNameAsync(name);
-
-        if (product == null)
+        if (response.IsSuccessStatusCode)
         {
-            Console.WriteLine($"There is no product named \"{name}\".");
+            return true;
         }
 
-        return product;
+        ProblemDetails? problem = null;
+
+        try
+        {
+            problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // Not a JSON body: use the fallback below.
+        }
+
+        Console.WriteLine(problem?.Detail ?? $"The API returned an error ({(int)response.StatusCode} {response.ReasonPhrase}).");
+        return false;
     }
 }
+
+// Copies of the API's DTOs: the console does not reference the API or Core.
+record ProductResponse(string Name, decimal PriceToday, int Stock, DateOnly? ExpirationDate, string Status);
+record NewProductRequest(string Name, decimal Price, int Stock, DateOnly? ExpirationDate = null);
+record QuantityRequest(int Quantity);
+record SaleResponse(int Quantity, decimal UnitPrice, decimal Total, int Stock);
+record ProblemDetails(string? Detail);
