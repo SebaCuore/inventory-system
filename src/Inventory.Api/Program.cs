@@ -83,6 +83,66 @@ app.MapDelete("/products/{name}", async Task<Results<NoContent, ProblemHttpResul
     await repository.RemoveAsync(name) ? TypedResults.NoContent() : ProductNotFound(name))
 .ProducesProblem(StatusCodes.Status404NotFound);
 
+app.MapPost("/products/{name}/sales", async Task<Results<Ok<SaleResponse>, ProblemHttpResult>> (
+    string name, QuantityRequest request, IProductRepository repository, TimeProvider clock) =>
+{
+    Product? product = await repository.FindByNameAsync(name);
+
+    if (product == null)
+    {
+        return ProductNotFound(name);
+    }
+
+    DateOnly today = Today(clock);
+
+    try
+    {
+        product.Sell(request.Quantity, today);
+    }
+    catch (ArgumentException ex)
+    {
+        return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+    }
+    catch (InvalidOperationException ex)
+    {
+        return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+    }
+
+    await repository.UpdateAsync(product);
+    decimal unitPrice = product.SalePrice(today);
+
+    return TypedResults.Ok(new SaleResponse(request.Quantity, unitPrice, unitPrice * request.Quantity, product.Stock));
+})
+.ProducesProblem(StatusCodes.Status400BadRequest)
+.ProducesProblem(StatusCodes.Status404NotFound)
+.ProducesProblem(StatusCodes.Status409Conflict);
+
+app.MapPost("/products/{name}/restocks", async Task<Results<Ok<ProductResponse>, ProblemHttpResult>> (
+    string name, QuantityRequest request, IProductRepository repository, TimeProvider clock) =>
+{
+    Product? product = await repository.FindByNameAsync(name);
+
+    if (product == null)
+    {
+        return ProductNotFound(name);
+    }
+
+    try
+    {
+        product.Restock(request.Quantity);
+    }
+    catch (ArgumentException ex)
+    {
+        return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+    }
+
+    await repository.UpdateAsync(product);
+
+    return TypedResults.Ok(ToResponse(product, Today(clock)));
+})
+.ProducesProblem(StatusCodes.Status400BadRequest)
+.ProducesProblem(StatusCodes.Status404NotFound);
+
 app.Run();
 
 static ProblemHttpResult ProductNotFound(string name) =>
@@ -103,3 +163,5 @@ static ProductResponse ToResponse(Product product, DateOnly today)
 
 record ProductResponse(string Name, decimal PriceToday, int Stock, DateOnly? ExpirationDate, string Status);
 record NewProductRequest(string Name, decimal Price, int Stock, DateOnly? ExpirationDate = null);
+record QuantityRequest(int Quantity);
+record SaleResponse(int Quantity, decimal UnitPrice, decimal Total, int Stock);

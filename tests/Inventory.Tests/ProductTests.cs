@@ -106,6 +106,15 @@ public class ProductTests
     }
 
     [Fact]
+    public void Restock_AboveIntMaxValue_ThrowsArgumentOutOfRangeExceptionAndKeepsStock()
+    {
+        var product = new Product("Milk", 1500m, 10);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => product.Restock(int.MaxValue - 9));
+        Assert.Equal(10, product.Stock);
+    }
+
+    [Fact]
     public void CanBeSold_RegularProduct_IsAlwaysTrue()
     {
         var product = new Product("Milk", 1500m, 10);
